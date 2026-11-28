@@ -6,6 +6,7 @@ import 'package:luci_mobile/main.dart';
 import 'package:luci_mobile/l10n/failure_text.dart';
 import 'package:luci_mobile/models/wireless_config.dart';
 import 'package:luci_mobile/state/wireless_notifier.dart';
+import 'package:luci_mobile/state/app_state_provider.dart';
 import 'package:luci_mobile/models/protocol_item.dart';
 import 'package:luci_mobile/services/forkop_service.dart';
 import 'package:luci_mobile/services/forkop_topology.dart';
@@ -374,7 +375,9 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
           await Future.wait([
             appState.fetchDashboardData(),
             _loadAll(),
-            ref.read(wirelessConfigProvider.future).ignore(),
+            ref
+                .read(wirelessConfigProvider.future)
+                .then<void>((_) {}, onError: (Object _) {}),
           ]);
         },
         child: ListView(
