@@ -1140,13 +1140,14 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
             ],
           ),
           const Divider(height: 16, color: Color(0xFF1E293B)),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
                 'Пароль:',
                 style: TextStyle(color: Colors.grey, fontSize: 13),
               ),
+              const SizedBox(height: 4),
               if (!hasPassword)
                 const Text(
                   'Без пароля (Открытая сеть)',
@@ -1160,12 +1161,14 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      net.showPassword ? net.key : '••••••••••••',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        fontFamily: 'monospace',
+                    Flexible(
+                      child: Text(
+                        net.showPassword ? net.key : '••••••••••••',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          fontFamily: 'monospace',
+                        ),
                       ),
                     ),
                     IconButton(
