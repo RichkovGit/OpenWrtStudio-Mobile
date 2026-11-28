@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:luci_mobile/main.dart';
+import 'package:luci_mobile/models/wireless_config.dart';
+import 'package:luci_mobile/state/wireless_notifier.dart';
 import 'package:luci_mobile/screens/simple_dashboard_screen.dart';
 import 'package:luci_mobile/services/mock_api_service.dart';
 import 'package:luci_mobile/services/mock_auth_service.dart';
@@ -23,6 +25,8 @@ void main() {
           ProviderScope(
             overrides: [
               appStateProvider.overrideWith((ref) => _DashboardState()),
+              // Keep layout checks independent of asynchronous asset loading.
+              wirelessConfigProvider.overrideWith((ref) async => _wifi),
             ],
             child: MaterialApp(
               initialRoute: '/simple',
@@ -70,3 +74,18 @@ class _DashboardState extends AppState {
   @override
   bool get isConnected => false;
 }
+
+const _wifi = [
+  WirelessRadio(
+    section: 'radio0',
+    band: '5g',
+    networks: [
+      WirelessNetwork(
+        section: 'default_radio0',
+        device: 'radio0',
+        ssid: 'Startup Wi-Fi',
+        key: 'long-test-passphrase-for-narrow-screens',
+      ),
+    ],
+  ),
+];

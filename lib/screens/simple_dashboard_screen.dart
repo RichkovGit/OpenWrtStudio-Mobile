@@ -2,7 +2,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:luci_mobile/main.dart';
+import 'package:luci_mobile/l10n/failure_text.dart';
+import 'package:luci_mobile/models/wireless_config.dart';
+import 'package:luci_mobile/state/wireless_notifier.dart';
+import 'package:luci_mobile/state/app_state_provider.dart';
 import 'package:luci_mobile/models/protocol_item.dart';
 import 'package:luci_mobile/services/forkop_service.dart';
 import 'package:luci_mobile/services/forkop_topology.dart';
@@ -69,8 +72,7 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
   bool _isLoadingForkopAction = false;
 
   // Wi-Fi state
-  bool _isLoadingWifi = true;
-  List<SimpleWifiNetwork> _wifiNetworks = [];
+  final Set<String> _visibleWifiPasswords = {};
 
   // OTA update state
   OtaReleaseInfo? _availableOtaRelease;
@@ -93,7 +95,7 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
   }
 
   Future<void> _loadAll() async {
-    await Future.wait([_loadWifiNetworks(), _loadProtocolsState()]);
+    await _loadProtocolsState();
   }
 
   Future<void> _checkOtaQuietly() async {
@@ -108,140 +110,6 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
         });
       }
     } catch (_) {}
-  }
-
-  List<SimpleWifiNetwork> _parseWifiFromUciValues(Map<String, dynamic> values) {
-    final radios = <String, Map<String, dynamic>>{};
-    final ifaces = <String, Map<String, dynamic>>{};
-
-    values.forEach((k, v) {
-      if (v is Map) {
-        final type = v['.type']?.toString();
-        if (type == 'wifi-device') {
-          radios[k] = Map<String, dynamic>.from(v);
-        } else if (type == 'wifi-iface') {
-          ifaces[k] = Map<String, dynamic>.from(v);
-        }
-      }
-    });
-
-    final list = <SimpleWifiNetwork>[];
-    ifaces.forEach((sec, iface) {
-      final mode = iface['mode']?.toString() ?? 'ap';
-      if (mode != 'ap') return; // only show AP (access point) networks to users
-
-      final ssid = iface['ssid']?.toString() ?? '';
-      if (ssid.isEmpty) return;
-
-      final key = iface['key']?.toString() ?? '';
-      final encryption = iface['encryption']?.toString() ?? 'none';
-      final device = iface['device']?.toString() ?? '';
-      final radio = radios[device] ?? {};
-      final rawBand = (radio['band']?.toString() ?? '').toLowerCase();
-
-      String band;
-      if (rawBand.contains('5g') ||
-          device.contains('radio1') ||
-          ssid.toLowerCase().contains('5g')) {
-        band = '5 GHz';
-      } else if (rawBand.contains('6g')) {
-        band = '6 GHz';
-      } else if (rawBand.contains('2g') ||
-          device.contains('radio0') ||
-          ssid.toLowerCase().contains('2.4g')) {
-        band = '2.4 GHz';
-      } else {
-        band = 'Wi-Fi';
-      }
-
-      final isRadioDisabled =
-          radio['disabled'] == '1' || radio['disabled'] == true;
-      final isIfaceDisabled =
-          iface['disabled'] == '1' || iface['disabled'] == true;
-
-      list.add(
-        SimpleWifiNetwork(
-          section: sec,
-          ssid: ssid,
-          key: key,
-          encryption: encryption,
-          device: device,
-          band: band,
-          isEnabled: !isRadioDisabled && !isIfaceDisabled,
-        ),
-      );
-    });
-
-    return list;
-  }
-
-  List<SimpleWifiNetwork> _parseWifiFromUciShow(String stdout) {
-    final lines = stdout.split('\n');
-    final values = <String, Map<String, dynamic>>{};
-
-    for (final rawLine in lines) {
-      final line = rawLine.trim();
-      if (line.isEmpty || !line.contains('=')) continue;
-      final eqIdx = line.indexOf('=');
-      final left = line.substring(0, eqIdx).trim();
-      var right = line.substring(eqIdx + 1).trim();
-      if ((right.startsWith("'") && right.endsWith("'")) ||
-          (right.startsWith('"') && right.endsWith('"'))) {
-        right = right.substring(1, right.length - 1);
-      }
-
-      final parts = left.split('.');
-      if (parts.length == 2 && parts[0] == 'wireless') {
-        final sec = parts[1];
-        values.putIfAbsent(sec, () => {})['.type'] = right;
-      } else if (parts.length >= 3 && parts[0] == 'wireless') {
-        final sec = parts[1];
-        final opt = parts[2];
-        values.putIfAbsent(sec, () => {})[opt] = right;
-      }
-    }
-
-    return _parseWifiFromUciValues(values);
-  }
-
-  Future<void> _loadWifiNetworks() async {
-    if (!mounted) return;
-    setState(() => _isLoadingWifi = true);
-
-    final appState = ref.read(appStateProvider);
-    final ip = appState.activeIp;
-    final token = appState.sysauth;
-
-    List<SimpleWifiNetwork> networks = [];
-
-    // 1. Check if uciWirelessConfig is already cached in dashboardData
-    final uciConfig = appState.dashboardData?['uciWirelessConfig'];
-    if (uciConfig is Map && uciConfig['values'] is Map) {
-      networks = _parseWifiFromUciValues(
-        Map<String, dynamic>.from(uciConfig['values'] as Map),
-      );
-    }
-
-    // 2. If empty or not loaded yet, query live router config
-    if (networks.isEmpty && ip != null && token != null) {
-      try {
-        final res = await appState.systemExec(
-          command: '/bin/sh',
-          params: ['-c', 'uci -q show wireless'],
-        );
-        if (res is List && res.length > 1 && res[1] is Map) {
-          final stdout = (res[1]['stdout'] ?? '').toString();
-          networks = _parseWifiFromUciShow(stdout);
-        }
-      } catch (_) {}
-    }
-
-    if (mounted) {
-      setState(() {
-        _wifiNetworks = networks;
-        _isLoadingWifi = false;
-      });
-    }
   }
 
   Future<void> _loadProtocolsState() async {
@@ -455,6 +323,8 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
   Widget build(BuildContext context) {
     final appState = ref.watch(appStateProvider);
     final isOnline = appState.isConnected;
+    final wifi = ref.watch(wirelessConfigProvider);
+    ref.listen(sessionProvider, (_, _) => _visibleWifiPasswords.clear());
     final compactHeader =
         MediaQuery.sizeOf(context).width <
         560 * MediaQuery.textScalerOf(context).scale(1);
@@ -500,8 +370,14 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
       ),
       body: RefreshIndicator(
         onRefresh: () async {
-          await appState.fetchDashboardData();
-          await _loadAll();
+          ref.invalidate(wirelessConfigProvider);
+          await Future.wait([
+            appState.fetchDashboardData(),
+            _loadAll(),
+            ref
+                .read(wirelessConfigProvider.future)
+                .then<void>((_) {}, onError: (Object _) {}),
+          ]);
         },
         child: ListView(
           padding: const EdgeInsets.all(16),
@@ -518,7 +394,7 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
             const SizedBox(height: 16),
 
             // 3. Quick Wi-Fi Card
-            _buildWifiCard(),
+            _buildWifiCard(wifi),
             const SizedBox(height: 16),
 
             // 4. Quick Help & Actions Card
@@ -1095,7 +971,28 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
     );
   }
 
-  Widget _buildWifiCard() {
+  Widget _buildWifiCard(AsyncValue<List<WirelessRadio>> wifi) {
+    // Never render a previous router's data while the new session loads.
+    final networks = wifi.isLoading || wifi.hasError
+        ? <SimpleWifiNetwork>[]
+        : [
+            for (final radio in wifi.asData?.value ?? <WirelessRadio>[])
+              for (final network in radio.networks)
+                if (network.isAccessPoint &&
+                    (network.ssid?.isNotEmpty ?? false))
+                  SimpleWifiNetwork(
+                    section: network.section,
+                    ssid: network.ssid!,
+                    key: network.key ?? '',
+                    encryption: network.encryption ?? 'none',
+                    device: network.device,
+                    band: radio.label,
+                    isEnabled: !radio.disabled && !network.disabled,
+                    showPassword: _visibleWifiPasswords.contains(
+                      network.section,
+                    ),
+                  ),
+          ];
     return Card(
       elevation: 2,
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
@@ -1124,7 +1021,7 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
                     ],
                   ),
                 ),
-                if (_isLoadingWifi)
+                if (wifi.isLoading)
                   const SizedBox(
                     width: 16,
                     height: 16,
@@ -1133,7 +1030,7 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
               ],
             ),
             const SizedBox(height: 12),
-            if (_isLoadingWifi && _wifiNetworks.isEmpty)
+            if (wifi.isLoading)
               const Padding(
                 padding: EdgeInsets.symmetric(vertical: 16),
                 child: Center(
@@ -1143,7 +1040,20 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
                   ),
                 ),
               )
-            else if (_wifiNetworks.isEmpty)
+            else if (wifi.hasError)
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Не удалось загрузить параметры Wi-Fi'),
+                  Text(apiErrorText(context, wifi.error!)),
+                  TextButton.icon(
+                    onPressed: () => ref.invalidate(wirelessConfigProvider),
+                    icon: const Icon(Icons.refresh),
+                    label: const Text('Повторить'),
+                  ),
+                ],
+              )
+            else if (networks.isEmpty)
               Container(
                 width: double.infinity,
                 padding: const EdgeInsets.all(14),
@@ -1166,7 +1076,7 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
               )
             else
               Column(
-                children: _wifiNetworks
+                children: networks
                     .map((net) => _buildSingleWifiItem(net))
                     .toList(),
               ),
@@ -1230,13 +1140,14 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
             ],
           ),
           const Divider(height: 16, color: Color(0xFF1E293B)),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               const Text(
                 'Пароль:',
                 style: TextStyle(color: Colors.grey, fontSize: 13),
               ),
+              const SizedBox(height: 4),
               if (!hasPassword)
                 const Text(
                   'Без пароля (Открытая сеть)',
@@ -1250,12 +1161,14 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
                 Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
-                      net.showPassword ? net.key : '••••••••••••',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        fontFamily: 'monospace',
+                    Flexible(
+                      child: Text(
+                        net.showPassword ? net.key : '••••••••••••',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 14,
+                          fontFamily: 'monospace',
+                        ),
                       ),
                     ),
                     IconButton(
@@ -1269,7 +1182,11 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
                       constraints: const BoxConstraints(),
                       onPressed: () {
                         setState(() {
-                          net.showPassword = !net.showPassword;
+                          if (net.showPassword) {
+                            _visibleWifiPasswords.remove(net.section);
+                          } else {
+                            _visibleWifiPasswords.add(net.section);
+                          }
                         });
                       },
                     ),

@@ -26,6 +26,7 @@ void main() {
     await tester.pump();
     expect(state.isExpertMode, isFalse);
     expect(find.byType(SimpleDashboardScreen), findsOneWidget);
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump();
   });
