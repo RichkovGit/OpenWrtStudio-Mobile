@@ -976,7 +976,8 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
         : [
             for (final radio in wifi.asData?.value ?? <WirelessRadio>[])
               for (final network in radio.networks)
-                if (network.isAccessPoint && (network.ssid?.isNotEmpty ?? false))
+                if (network.isAccessPoint &&
+                    (network.ssid?.isNotEmpty ?? false))
                   SimpleWifiNetwork(
                     section: network.section,
                     ssid: network.ssid!,
@@ -985,7 +986,9 @@ class _SimpleDashboardScreenState extends ConsumerState<SimpleDashboardScreen> {
                     device: network.device,
                     band: radio.label,
                     isEnabled: !radio.disabled && !network.disabled,
-                    showPassword: _visibleWifiPasswords.contains(network.section),
+                    showPassword: _visibleWifiPasswords.contains(
+                      network.section,
+                    ),
                   ),
           ];
     return Card(
