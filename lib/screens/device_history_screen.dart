@@ -44,12 +44,11 @@ class _DeviceHistoryScreenState extends ConsumerState<DeviceHistoryScreen> {
     if (!_current() || _busy) return;
     setState(() => _busy = true);
     try {
-      final container = ProviderScope.containerOf(context, listen: false);
       final provider = deviceHistoryProvider(_id);
       await operation(ref.read(deviceHistoryStoreProvider));
-      if (!container.disposed) container.invalidate(provider);
+      if (_current()) ref.invalidate(provider);
     } catch (_) {
-      if (_current()) {
+      if (mounted && _current()) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Не удалось сохранить изменения. Повторите попытку.'),
@@ -98,34 +97,37 @@ class _DeviceHistoryScreenState extends ConsumerState<DeviceHistoryScreen> {
       );
     }
     final history = ref.watch(deviceHistoryProvider(_id));
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('История устройств'),
-        actions: [
-          if (history.hasError || history.asData?.value != null)
-            IconButton(
-              tooltip: 'Удалить историю',
-              onPressed: _busy ? null : _clear,
-              icon: const Icon(Icons.delete_outline),
+    return PopScope(
+      canPop: !_busy,
+      child: Scaffold(
+        appBar: AppBar(
+          title: const Text('История устройств'),
+          actions: [
+            if (history.hasError || history.asData?.value != null)
+              IconButton(
+                tooltip: 'Удалить историю',
+                onPressed: _busy ? null : _clear,
+                icon: const Icon(Icons.delete_outline),
+              ),
+          ],
+        ),
+        body: SafeArea(
+          child: history.when(
+            loading: () => const Center(child: CircularProgressIndicator()),
+            error: (_, _) => Center(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Text('Не удалось прочитать историю'),
+                  TextButton(
+                    onPressed: () => ref.invalidate(deviceHistoryProvider(_id)),
+                    child: const Text('Повторить'),
+                  ),
+                ],
+              ),
             ),
-        ],
-      ),
-      body: SafeArea(
-        child: history.when(
-          loading: () => const Center(child: CircularProgressIndicator()),
-          error: (_, _) => Center(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Text('Не удалось прочитать историю'),
-                TextButton(
-                  onPressed: () => ref.invalidate(deviceHistoryProvider(_id)),
-                  child: const Text('Повторить'),
-                ),
-              ],
-            ),
+            data: (value) => value == null ? _start() : _list(value),
           ),
-          data: (value) => value == null ? _start() : _list(value),
         ),
       ),
     );

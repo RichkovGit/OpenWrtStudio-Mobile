@@ -1,15 +1,20 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
-
 import 'package:luci_mobile/l10n/luci_localizations.dart';
 import 'package:luci_mobile/models/client.dart';
 import 'package:luci_mobile/models/router.dart' as model;
 import 'package:luci_mobile/screens/clients_screen.dart';
+import 'package:luci_mobile/services/device_history.dart';
 import 'package:luci_mobile/services/mock_api_service.dart';
 import 'package:luci_mobile/services/mock_auth_service.dart';
+import 'package:luci_mobile/services/secure_storage_service.dart';
 import 'package:luci_mobile/state/app_state.dart';
 import 'package:luci_mobile/state/app_state_provider.dart';
+import 'package:luci_mobile/state/router_session.dart';
 
 model.Router _router(String id) => model.Router(
   id: id,
@@ -53,6 +58,39 @@ class _TestAppState extends AppState {
   }
 }
 
+class _HistoryState extends _TestAppState {
+  _HistoryState() : super([_router('1')]);
+  final first = Completer<List<Client>>();
+
+  @override
+  RouterSession get currentSession => RouterSession(
+    routerId: selectedRouter!.id,
+    ipAddress: selectedRouter!.ipAddress,
+    sysauth: '',
+    useHttps: false,
+    token: int.parse(selectedRouter!.id),
+  );
+
+  void switchProfile() {
+    _routers[0] = _router('2');
+    notifyListeners();
+  }
+
+  @override
+  Future<List<Client>> fetchClientsForSelectedRouter() =>
+      selectedRouter!.id == '1'
+      ? first.future
+      : Future.value([_newDevice('2')]);
+}
+
+Client _newDevice(String id) => Client(
+  ipAddress: '192.168.$id.42',
+  hostname: 'Phone $id',
+  macAddress: '02:00:00:00:00:0$id',
+  routerId: id,
+  isOnline: true,
+);
+
 Future<_TestAppState> _pump(WidgetTester tester, int routerCount) async {
   final state = _TestAppState([
     for (var i = 0; i < routerCount; i++) _router('$i'),
@@ -71,6 +109,57 @@ Future<_TestAppState> _pump(WidgetTester tester, int routerCount) async {
 }
 
 void main() {
+  testWidgets(
+    'a late poll after profile switch cannot record or label the old device',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final store = DeviceHistoryStore(SecureStorageService());
+      for (final id in ['1', '2']) {
+        await store.observe(
+          id,
+          [
+            Client(
+              hostname: 'Laptop',
+              macAddress: '02:00:00:00:00:09',
+              ipAddress: '192.168.$id.9',
+              routerId: id,
+              isOnline: true,
+            ),
+          ],
+          current: () => true,
+          enable: true,
+        );
+      }
+      final state = _HistoryState();
+      await tester.pumpWidget(
+        ProviderScope(
+          overrides: [appStateProvider.overrideWith((ref) => state)],
+          child: MaterialApp(
+            localizationsDelegates: luciLocalizationsDelegates,
+            home: const ClientsScreen(),
+          ),
+        ),
+      );
+      await tester.pump();
+      state.switchProfile();
+      await tester.pump();
+      state.first.complete([_newDevice('1')]);
+      await tester.pumpAndSettle();
+      expect((await store.load('1'))!.pendingMacs, isEmpty);
+      expect((await store.load('2'))!.pendingMacs, {'02:00:00:00:00:02'});
+      expect(find.text('Новое'), findsOneWidget);
+      await tester.tap(find.byTooltip('История устройств'));
+      await tester.pumpAndSettle();
+      expect(find.text('Phone 2'), findsOneWidget);
+      expect(find.text('Phone 1'), findsNothing);
+      await tester.tap(find.text('Знакомое'));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Новое'), findsNothing);
+    },
+  );
+
   group('the All / Selected control', () {
     // With one router the two segments return the same clients, so the
     // control is a switch between a thing and itself.

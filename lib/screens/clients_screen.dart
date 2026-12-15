@@ -78,7 +78,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
           .observe(id, clients, current: current);
       if (changed && current()) ref.invalidate(deviceHistoryProvider(id));
     } catch (_) {
-      if (current()) {
+      if (mounted && current()) {
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
             content: Text('Не удалось обновить историю устройств'),
