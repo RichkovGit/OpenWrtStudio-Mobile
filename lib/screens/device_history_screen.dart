@@ -66,7 +66,7 @@ class _DeviceHistoryScreenState extends ConsumerState<DeviceHistoryScreen> {
       builder: (context) => AlertDialog(
         title: const Text('Удалить историю?'),
         content: const Text(
-          'Все записи этого роутера будут удалены с телефона. Сохранение отключится.',
+          'Все записи этого роутера будут удалены. Сохранение отключится.',
         ),
         actions: [
           TextButton(
@@ -154,7 +154,7 @@ class _DeviceHistoryScreenState extends ConsumerState<DeviceHistoryScreen> {
         ),
         const SizedBox(height: 12),
         const Text(
-          'До 1000 последних устройств этого роутера хранятся на телефоне. Историю можно удалить в любой момент.',
+          'Приложение хранит на этом устройстве до 1000 записей для каждого роутера. Историю можно удалить в любой момент.',
         ),
         const SizedBox(height: 20),
         Text(
