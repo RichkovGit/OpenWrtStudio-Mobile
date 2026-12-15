@@ -117,11 +117,18 @@ class DeviceHistoryStore {
   String _key(String id) => 'device_history_v1:$id';
 
   // Serialize polls, review and profile deletion even across store instances.
-  static Future<void> _tail = Future.value();
+  static Future<void>? _tail;
 
   Future<T> _queue<T>(Future<T> Function() task) {
-    final result = _tail.then((_) => task());
-    _tail = result.then<void>((_) {}, onError: (Object _) {});
+    final result = (_tail ?? Future<void>.value()).then((_) => task());
+    // Release the completed future and its originating zone when idle.
+    late final Future<void> tail;
+    void finish() {
+      if (identical(_tail, tail)) _tail = null;
+    }
+
+    tail = result.then<void>((_) => finish(), onError: (Object _) => finish());
+    _tail = tail;
     return result;
   }
 
