@@ -5,6 +5,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:luci_mobile/l10n/failure_text.dart';
 import 'package:luci_mobile/state/app_state_provider.dart';
 import 'package:luci_mobile/models/client.dart';
+import 'package:luci_mobile/models/station_info.dart';
+import 'package:luci_mobile/screens/device_history_screen.dart';
+import 'package:luci_mobile/state/device_history_provider.dart';
+import 'package:luci_mobile/state/router_session.dart';
 import 'package:luci_mobile/screens/client_detail_screen.dart';
 import 'package:luci_mobile/state/event_feed_notifier.dart';
 import 'package:luci_mobile/services/api_service.dart';
@@ -35,6 +39,8 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
   Future<List<Client>>? _clientsFuture;
   String? _lastSelectedRouterId;
   int _lastRouterCount = 0;
+  RouterSession? _lastSession;
+  int _generation = 0;
 
   @override
   void initState() {
@@ -61,11 +67,38 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
   /// the control is a switch between a thing and itself.
   bool get _canAggregate => ref.read(appStateProvider).routers.length > 1;
 
+  Future<void> _observeHistory(
+    String id,
+    List<Client> clients,
+    bool Function() current,
+  ) async {
+    try {
+      final changed = await ref
+          .read(deviceHistoryStoreProvider)
+          .observe(id, clients, current: current);
+      if (changed && current()) ref.invalidate(deviceHistoryProvider(id));
+    } catch (_) {
+      if (current()) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Не удалось обновить историю устройств'),
+          ),
+        );
+      }
+    }
+  }
+
   void _computeClientsFuture() {
     final appState = ref.read(appStateProvider);
     // The router this fetch belongs to, so an answer that arrives after a
     // switch is not folded into the next router's feed.
-    final routerId = ref.read(sessionProvider)?.routerId;
+    final session = _lastSession = ref.read(sessionProvider);
+    final routerId = session?.routerId;
+    final generation = ++_generation;
+    bool current() =>
+        mounted &&
+        generation == _generation &&
+        ref.read(sessionProvider) == session;
     // Falls back to the cheaper single-router path when there is nothing to
     // aggregate. The stored preference is left alone, so adding a second
     // router later restores the user's choice rather than resetting it.
@@ -86,7 +119,12 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
         .then((clients) {
           // The screen may have been left while the fetch was in flight;
           // `ref` is unusable then, and the list itself is still wanted.
-          if (!mounted) return clients;
+          if (!current()) return clients;
+          if (session != null &&
+              !session.reviewerMode &&
+              appState.selectedRouter?.id == session.routerId) {
+            unawaited(_observeHistory(session.routerId, clients, current));
+          }
           unawaited(
             ref
                 .read(eventFeedProvider.notifier)
@@ -105,7 +143,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
           // router that answered and refused (a permission error, say) is
           // reachable, and says nothing about its clients — so no
           // observation at all rather than a false "unreachable".
-          if (mounted && isRouterUnreachable(error)) {
+          if (current() && isRouterUnreachable(error)) {
             unawaited(
               ref
                   .read(eventFeedProvider.notifier)
@@ -132,22 +170,74 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
     final theme = Theme.of(context);
     final colorScheme = theme.colorScheme;
     final watchedAppState = ref.watch(appStateProvider);
-    // Recompute future only when selected router changes
+    final session = ref.watch(sessionProvider);
     Future<List<Client>>? future = _clientsFuture;
     final currentId = watchedAppState.selectedRouter?.id;
     final routerCount = watchedAppState.routers.length;
-    if (currentId != _lastSelectedRouterId || routerCount != _lastRouterCount) {
+    if (currentId != _lastSelectedRouterId ||
+        routerCount != _lastRouterCount ||
+        session != _lastSession) {
       _lastSelectedRouterId = currentId;
       _lastRouterCount = routerCount;
       _computeClientsFuture();
       future = _clientsFuture;
     }
+    final aggregate = _aggregateAllRouters && routerCount > 1;
+    final eligible =
+        session != null &&
+        !session.reviewerMode &&
+        session.routerId == currentId;
+    final pending = eligible && !aggregate
+        ? ref
+                  .watch(deviceHistoryProvider(session.routerId))
+                  .asData
+                  ?.value
+                  ?.pendingMacs ??
+              const <String>{}
+        : const <String>{};
     return FutureBuilder<List<Client>>(
+      key: ValueKey((session, currentId, aggregate)),
       future: future,
       builder: (context, snapshot) {
         final aggregatedClients = snapshot.data ?? [];
         return Scaffold(
-          appBar: LuciAppBar(title: context.l10n.clients),
+          appBar: LuciAppBar(
+            title: context.l10n.clients,
+            actions: [
+              if (eligible)
+                IconButton(
+                  tooltip: 'История устройств',
+                  icon: Badge.count(
+                    count: pending.length,
+                    isLabelVisible: pending.isNotEmpty,
+                    child: const Icon(Icons.history_rounded),
+                  ),
+                  onPressed: () {
+                    if (aggregate) {
+                      ScaffoldMessenger.of(context).showSnackBar(
+                        const SnackBar(
+                          content: Text(
+                            'Для истории переключитесь на выбранный роутер',
+                          ),
+                        ),
+                      );
+                      return;
+                    }
+                    Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => DeviceHistoryScreen(
+                          session: session,
+                          clients:
+                              snapshot.connectionState == ConnectionState.done
+                              ? aggregatedClients
+                              : const [],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
           body: Stack(
             children: [
               LuciPullToRefresh(
@@ -452,6 +542,13 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
                                         ),
                                         child: _UnifiedClientCard(
                                           client: client,
+                                          isNewDevice:
+                                              client.routerId == currentId &&
+                                              pending.contains(
+                                                StationInfo.normalizeMac(
+                                                  client.macAddress,
+                                                ),
+                                              ),
                                           isExpanded: isExpanded,
                                           onTap: () {
                                             setState(() {
@@ -500,6 +597,7 @@ class _ClientsScreenState extends ConsumerState<ClientsScreen> {
 class _UnifiedClientCard extends ConsumerStatefulWidget {
   final Client client;
   final bool isExpanded;
+  final bool isNewDevice;
   final VoidCallback onTap;
   final VoidCallback? onRefresh;
   final VoidCallback onOpenDetails;
@@ -507,6 +605,7 @@ class _UnifiedClientCard extends ConsumerStatefulWidget {
   const _UnifiedClientCard({
     required this.client,
     required this.isExpanded,
+    required this.isNewDevice,
     required this.onTap,
     this.onRefresh,
     required this.onOpenDetails,
@@ -693,6 +792,8 @@ class _UnifiedClientCardState extends ConsumerState<_UnifiedClientCard>
                       runSpacing: 4,
                       crossAxisAlignment: WrapCrossAlignment.center,
                       children: [
+                        if (widget.isNewDevice)
+                          const Badge(label: Text('Новое')),
                         if (widget.client.isBlocked)
                           Container(
                             padding: const EdgeInsets.symmetric(

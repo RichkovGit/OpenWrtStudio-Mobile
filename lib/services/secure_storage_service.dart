@@ -93,6 +93,9 @@ class SecureStorageService {
     }
   }
 
+  // A read failure must never be treated as permission to replace a history.
+  Future<String?> readValueStrict(String key) => _storage.read(key: key);
+
   Future<String?> readValue(String key) async {
     try {
       return await _storage.read(key: key);

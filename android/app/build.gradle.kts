@@ -76,10 +76,10 @@ android {
             )
         }
         getByName("debug") {
-            // Xray-test builds must coexist with the previously shared
+            // Device history test builds must coexist with the previously shared
             // CI debug APK, whose signing key may differ from this runner's.
-            applicationIdSuffix = ".logstest"
-            versionNameSuffix = "-logs-test"
+            applicationIdSuffix = ".historytest"
+            versionNameSuffix = "-history-test"
             // Debug builds use the default debug signing config
             // No custom keystore required for debug builds
         }

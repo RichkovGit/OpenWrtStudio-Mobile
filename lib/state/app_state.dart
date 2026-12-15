@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:dio/dio.dart';
 import 'package:luci_mobile/models/app_failure.dart';
+import 'package:luci_mobile/services/device_history.dart';
 import 'package:luci_mobile/services/event_log.dart';
 import 'package:luci_mobile/services/background_worker.dart';
 import 'package:luci_mobile/services/background_monitor.dart';
@@ -824,6 +825,7 @@ class AppState extends ChangeNotifier {
     // account would inherit, ids being derived from those two.
     await forgetBackgroundRouter(id);
     await EventLog(_secureStorageService).clear(id);
+    await DeviceHistoryStore(_secureStorageService).clear(id);
 
     final needsSwitch = await _routerService!.removeRouter(id);
     if (needsSwitch && _routerService!.routers.isNotEmpty) {
